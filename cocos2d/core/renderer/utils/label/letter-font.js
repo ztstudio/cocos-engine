@@ -1,29 +1,13 @@
 /****************************************************************************
  Copyright (c) 2018 Xiamen Yaji Software Co., Ltd.
+ Copyright (c) 2022 SmallMain
 
- https://www.cocos.com/
-
- Permission is hereby granted, free of charge, to any person obtaining a copy
- of this software and associated engine source code (the "Software"), a limited,
- worldwide, royalty-free, non-assignable, revocable and non-exclusive license
- to use Cocos Creator solely to develop games on your target platforms. You shall
- not use Cocos Creator software for developing other software or tools that's
- used for developing games. You are not granted to publish, distribute,
- sublicense, and/or sell copies of Cocos Creator.
-
- The software or tools in this License Agreement are licensed, not sold.
- Xiamen Yaji Software Co., Ltd. reserves all rights not expressly granted to you.
-
- THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
- IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
- FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
- AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
- LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
- OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
- THE SOFTWARE.
+ CHAR atlas reuse, multi-atlas, and multi-texture batching ported from
+ Cocos Enhance Kit. High-DPI scaling still comes from the BMFont assembler.
  ****************************************************************************/
 
 import WebglBmfontAssembler from '../../webgl/assemblers/label/2d/bmfont';
+import { vfmtPosUvColorTexId } from '../../webgl/vertex-format';
 
 const Label = require('../../../components/CCLabel');
 const LabelOutline = require('../../../components/CCLabelOutline');
@@ -33,7 +17,7 @@ const RenderTexture = require('../../../assets/CCRenderTexture');
 const OUTLINE_SUPPORTED = cc.js.isChildClassOf(LabelOutline, Component);
 const getFontFamily = require('../utils').getFontFamily;
 const shareLabelInfo = require('../utils').shareLabelInfo;
-
+const { ensureCharMultiReady } = require('../../../sp/multi-effect');
 
 const FontLetterDefinition = cc.BitmapFont.FontLetterDefinition;
 const FontAtlas = cc.BitmapFont.FontAtlas;
@@ -43,7 +27,7 @@ const space = 0;
 const bleed = 2;
 const _invisibleAlpha = (1 / 255).toFixed(3);
 
-function LetterTexture(char, labelInfo) {
+function LetterTexture (char, labelInfo) {
     this._texture = null;
     this._labelInfo = labelInfo;
     this._char = char;
@@ -94,14 +78,12 @@ LetterTexture.prototype = {
 
         const fontSize = this._labelInfo.fontSize;
         let startX = width / 2;
-        let startY = height / 2 +  fontSize * textUtils.MIDDLE_RATIO + fontSize * textUtils.BASELINE_OFFSET;
+        let startY = height / 2 + fontSize * textUtils.MIDDLE_RATIO + fontSize * textUtils.BASELINE_OFFSET;
         let color = labelInfo.color;
 
-        // use round for line join to avoid sharp intersect point
         context.lineJoin = 'round';
         context.textAlign = 'center';
         context.clearRect(0, 0, width, height);
-        //Add a white background to avoid black edges.
         context.fillStyle = `rgba(${color.r}, ${color.g}, ${color.b}, ${_invisibleAlpha})`;
         context.fillRect(0, 0, width, height);
         context.font = labelInfo.fontDesc;
@@ -119,34 +101,74 @@ LetterTexture.prototype = {
     },
 
     destroy () {
+        this._texture._packable = false;
         this._texture.destroy();
         this._texture = null;
         Label._canvasPool.put(this._data);
         this._data = null;
     },
-}
+};
 
-function LetterAtlas (width, height) {
+function LetterAtlas (atlases, width, height) {
     let texture = new RenderTexture();
     texture.initWithSize(width, height);
     texture.update();
 
-    this._fontDefDictionary = new FontAtlas(texture);
-    
+    this._atlases = atlases;
+    this._texture = texture;
+    this._id = 0;
+    this._tmpId = -1;
+
     this._x = space;
     this._y = space;
     this._nexty = space;
 
+    this.frees = [];
+    this.waitCleans = [];
+
     this._width = width;
     this._height = height;
-
-    cc.director.on(cc.Director.EVENT_BEFORE_SCENE_LAUNCH, this.beforeSceneLoad, this);
 }
 
 cc.js.mixin(LetterAtlas.prototype, {
     insertLetterTexture (letterTexture) {
         let texture = letterTexture._texture;
-        let width = texture.width, height = texture.height;        
+        let width = texture.width, height = texture.height;
+
+        if (this.frees.length > 0) {
+            let score = Number.MAX_VALUE;
+            let areaFit = 0;
+            let original = null;
+            let originalIndex = 0;
+
+            for (let i = 0; i < this.frees.length; i++) {
+                const freeLetter = this.frees[i];
+                if (freeLetter._width === width && freeLetter._height === height) {
+                    areaFit = freeLetter._width * freeLetter._height - width * height;
+                    if (areaFit < score) {
+                        original = freeLetter;
+                        originalIndex = i;
+                        score = areaFit;
+                    }
+                }
+            }
+
+            if (original) {
+                original._hash = letterTexture._hash;
+                original.w = letterTexture._width - bleed;
+                original.h = letterTexture._height - bleed;
+                original.xAdvance = original.w;
+                original.offsetY = letterTexture._offsetY;
+
+                this._texture.drawTextureAt(texture, original.u - bleed / 2, original.v - bleed / 2);
+                this._dirty = true;
+                this.removeFreeLetter(originalIndex);
+                this._atlases._fontDefDictionary.addLetterDefinitions(letterTexture._hash, original);
+                return original;
+            }
+        }
+
+        const oldx = this._x, oldy = this._y, oldnexty = this._nexty;
 
         if ((this._x + width + space) > this._width) {
             this._x = space;
@@ -158,33 +180,57 @@ cc.js.mixin(LetterAtlas.prototype, {
         }
 
         if (this._nexty > this._height) {
+            this._x = oldx;
+            this._y = oldy;
+            this._nexty = oldnexty;
+
+            if (this.waitCleans.length > 0) {
+                for (const letter of this.waitCleans) {
+                    letter._inCleans = false;
+                    if (letter.ref === 0) {
+                        delete this._atlases._fontDefDictionary._letterDefinitions[letter._hash];
+                        this.frees.push(letter);
+                    }
+                }
+                this.waitCleans.length = 0;
+                return this.insertLetterTexture(letterTexture);
+            }
             return null;
         }
 
-        this._fontDefDictionary._texture.drawTextureAt(texture, this._x, this._y);
-
+        this._texture.drawTextureAt(texture, this._x, this._y);
         this._dirty = true;
-        
+
         let letter = new FontLetterDefinition();
-        letter.u = this._x + bleed/2;
-        letter.v = this._y + bleed/2;
-        letter.texture = this._fontDefDictionary._texture;
+        letter.u = this._x + bleed / 2;
+        letter.v = this._y + bleed / 2;
+        letter.texture = this._texture;
+        letter.atlas = this;
+        letter.ref = 0;
         letter.valid = true;
         letter.w = letterTexture._width - bleed;
         letter.h = letterTexture._height - bleed;
+        letter._inCleans = false;
+        letter._hash = letterTexture._hash;
+        letter._width = width;
+        letter._height = height;
         letter.xAdvance = letter.w;
         letter.offsetY = letterTexture._offsetY;
 
         this._x += width + space;
+        this._atlases._fontDefDictionary.addLetterDefinitions(letterTexture._hash, letter);
+        return letter;
+    },
 
-        this._fontDefDictionary.addLetterDefinitions(letterTexture._hash, letter);
-        
-        return letter
+    removeFreeLetter (index) {
+        const temp2 = this.frees[this.frees.length - 1];
+        this.frees[index] = temp2;
+        this.frees.pop();
     },
 
     update () {
         if (!this._dirty) return;
-        this._fontDefDictionary._texture.update();
+        this._texture.update();
         this._dirty = false;
     },
 
@@ -193,47 +239,123 @@ cc.js.mixin(LetterAtlas.prototype, {
         this._y = space;
         this._nexty = space;
 
-        let chars = this._fontDefDictionary._letterDefinitions;
-        for (let i = 0, l = chars.length; i < l; i++) {
-            let char = chars[i];
-            if (!char.isValid) {
-                continue;
+        const defs = this._atlases._fontDefDictionary._letterDefinitions;
+        for (const key in defs) {
+            const def = defs[key];
+            if (def.atlas === this) {
+                delete defs[key];
             }
-            char.destroy();
         }
 
-        this._fontDefDictionary.clear();
+        this.frees.length = 0;
+        this.waitCleans.length = 0;
     },
 
     destroy () {
         this.reset();
-        this._fontDefDictionary._texture.destroy();
-        this._fontDefDictionary._texture = null;
+        const handler = this._atlases.material && this._atlases.material.getMultiHandler();
+        if (handler) {
+            handler.removeTexture(this._texture);
+        }
+        this._texture.destroy();
+        this._texture = null;
     },
+});
+
+class LetterAtlases {
+    constructor () {
+        this.atlases = [];
+        this.material = null;
+        this.fakeMaterial = { material: null };
+        this._fontDefDictionary = new FontAtlas(null);
+
+        if (ensureCharMultiReady()) {
+            const handler = new cc.sp.MultiHandler();
+            this.material = handler.material;
+            this.fakeMaterial.material = this.material;
+        }
+
+        cc.director.on(cc.Director.EVENT_BEFORE_SCENE_LAUNCH, this.beforeSceneLoad, this);
+    }
+
+    insertLetterTexture (letterTexture) {
+        for (const atlas of this.atlases) {
+            const letter = atlas.insertLetterTexture(letterTexture);
+            if (letter) {
+                return letter;
+            }
+        }
+
+        if (this.atlases.length >= 8) {
+            return null;
+        }
+
+        const atlas = new LetterAtlas(this, _atlasWidth, _atlasHeight);
+        const len = this.atlases.push(atlas);
+        atlas._id = len - 1;
+        if (this.material) {
+            const handler = this.material.getMultiHandler();
+            handler.setTexture(atlas._id, atlas._texture);
+            if (!CC_EDITOR && cc.sp.charAtlasAutoBatchCount >= len) {
+                cc.sp.multiBatcher.requsetMaterial(atlas._texture);
+            }
+        }
+        return atlas.insertLetterTexture(letterTexture);
+    }
+
+    deleteLetter (letter) {
+        letter.ref--;
+        if (letter.ref === 0 && !letter._inCleans) {
+            letter._inCleans = true;
+            letter.atlas.waitCleans.push(letter);
+        }
+    }
+
+    update () {
+        for (const atlas of this.atlases) {
+            atlas.update();
+        }
+    }
+
+    reset () {
+        this._fontDefDictionary.clear();
+        for (const atlas of this.atlases) {
+            atlas.reset();
+        }
+    }
+
+    destroy () {
+        this._fontDefDictionary.clear();
+        for (const atlas of this.atlases) {
+            atlas.destroy();
+        }
+        this.atlases.length = 0;
+    }
 
     beforeSceneLoad () {
-        this.clearAllCache();
-    },
+        if (cc.sp.charAtlasAutoResetBeforeSceneLoad) {
+            this.clearAllCache();
+        }
+    }
 
     clearAllCache () {
-        this.destroy();
+        this.reset();
+    }
 
-        let texture = new RenderTexture();
-        texture.initWithSize(this._width, this._height);
-        texture.update();
-        
-        this._fontDefDictionary._texture = texture;
-    },
+    getTexture () {
+        if (!_emptyTexture) {
+            _emptyTexture = new RenderTexture();
+            _emptyTexture.initWithSize(_atlasWidth, _atlasHeight);
+            _emptyTexture.update();
+        }
+        return _emptyTexture;
+    }
 
     getLetter (key) {
         return this._fontDefDictionary._letterDefinitions[key];
-    },
+    }
 
-    getTexture () {
-        return this._fontDefDictionary.getTexture();
-    },
-
-    getLetterDefinitionForChar: function(char, labelInfo) {
+    getLetterDefinitionForChar (char, labelInfo) {
         let hash = char.charCodeAt(0) + labelInfo.hash;
         let letter = this._fontDefDictionary._letterDefinitions[hash];
         if (!letter) {
@@ -243,34 +365,98 @@ cc.js.mixin(LetterAtlas.prototype, {
             temp.destroy();
         }
 
+        if (letter && _firstTraverse) {
+            letter.ref++;
+            _assembler._letterRefs.push(letter);
+            this.checkMaterialAndUpdateTexId(letter);
+        }
+
         return letter;
     }
-});
+
+    checkMaterialAndUpdateTexId (letter) {
+        const atlas = letter.atlas;
+        const comp = _assembler._renderComp;
+
+        if (!this.material) {
+            return;
+        }
+
+        if (!_usedMaterial) {
+            comp.setMaterial(0, this.material);
+            _usedMaterial = comp._materials[0];
+        }
+
+        if (_needCheckMaterial) {
+            _needCheckMaterial = false;
+            if (!_usedMaterial || _usedMaterial.material !== this.material) {
+                comp.setMaterial(0, this.material);
+                _usedMaterial = comp._materials[0];
+            }
+        }
+
+        if (_usedMaterial.material !== this.material && atlas._tmpId === -1) {
+            const handler = _usedMaterial.material.getMultiHandler && _usedMaterial.material.getMultiHandler();
+            if (handler) {
+                const index = handler.getIndex(atlas._texture.getImpl());
+                if (index !== -1) {
+                    atlas._tmpId = index;
+                    return;
+                }
+            }
+
+            comp.setMaterial(0, this.material);
+            _usedMaterial = this.fakeMaterial;
+        }
+    }
+}
 
 function computeHash (labelInfo) {
-    let hashData = '';
+    let hashData = '|';
     let color = labelInfo.color.toHEX();
     let out = '';
     if (labelInfo.isOutlined && labelInfo.margin > 0) {
         out = out + labelInfo.margin + labelInfo.out.toHEX();
     }
-    
+
     return hashData + labelInfo.fontSize + labelInfo.fontFamily + color + out;
 }
 
 let _shareAtlas = null;
-
 let _atlasWidth = 2048;
 let _atlasHeight = 2048;
 let _isBold = false;
+let _usedMaterial = null;
+let _needCheckMaterial = false;
+let _firstTraverse = false;
+let _assembler = null;
+let _emptyTexture = null;
 
 export default class LetterFontAssembler extends WebglBmfontAssembler {
+    constructor () {
+        super();
+        this._letterRefs = [];
+    }
+
+    initData () {
+        let data = this._renderData;
+        data.createFlexData(0, this.verticesCount, this.indicesCount, this.getVfmt());
+    }
+
+    getVfmt () {
+        return vfmtPosUvColorTexId;
+    }
+
+    getBuffer () {
+        return cc.renderer._handle.getBuffer('mesh', this.getVfmt());
+    }
+
     _getAssemblerData () {
         if (!_shareAtlas) {
-            _shareAtlas = new LetterAtlas(_atlasWidth, _atlasHeight);
+            _shareAtlas = new LetterAtlases();
             cc.Label._shareAtlas = _shareAtlas;
         }
-        
+
         return _shareAtlas.getTexture();
     }
 
@@ -278,7 +464,6 @@ export default class LetterFontAssembler extends WebglBmfontAssembler {
         shareLabelInfo.fontAtlas = _shareAtlas;
         shareLabelInfo.fontFamily = getFontFamily(comp);
 
-        // outline
         let outline = OUTLINE_SUPPORTED && comp.getComponent(LabelOutline);
         if (outline && outline.enabled) {
             shareLabelInfo.isOutlined = true;
@@ -302,7 +487,7 @@ export default class LetterFontAssembler extends WebglBmfontAssembler {
         let fontDesc = shareLabelInfo.fontSize.toString() + 'px ';
         fontDesc = fontDesc + shareLabelInfo.fontFamily;
         if (_isBold) {
-            fontDesc = "bold " + fontDesc;
+            fontDesc = 'bold ' + fontDesc;
         }
 
         return fontDesc;
@@ -315,4 +500,72 @@ export default class LetterFontAssembler extends WebglBmfontAssembler {
     _determineRect (tempRect) {
         return false;
     }
+
+    updateRenderData (comp) {
+        if (!comp._vertsDirty) return;
+        if (!_shareAtlas) {
+            this._getAssemblerData();
+        }
+
+        _assembler = this;
+        _usedMaterial = comp._materials[0];
+        _needCheckMaterial = true;
+        _firstTraverse = true;
+        if (_shareAtlas) {
+            for (const atlas of _shareAtlas.atlases) {
+                atlas._tmpId = -1;
+            }
+        }
+        this._recycleLetterRef();
+
+        super.updateRenderData(comp);
+
+        _usedMaterial = null;
+        _assembler = null;
+    }
+
+    _finishMultilineTextWrap () {
+        _firstTraverse = false;
+    }
+
+    _recycleLetterRef () {
+        if (!_shareAtlas) return;
+        for (const letter of this._letterRefs) {
+            _shareAtlas.deleteLetter(letter);
+        }
+        this._letterRefs.length = 0;
+    }
+
+    _resetAssemblerData (assemblerData) {
+        if (this._letterRefs.length !== 0) {
+            this._recycleLetterRef();
+        }
+    }
+
+    appendVerts (comp, offset, l, r, b, t, letter) {
+        super.appendVerts(comp, offset, l, r, b, t, letter);
+
+        const renderData = this._renderData;
+        const verts = renderData.vDatas[0];
+        const floatsPerVert = this.floatsPerVert;
+        let texIdOffset = offset + this.texIdOffset;
+        let id = 0;
+        if (letter && letter.atlas) {
+            id = (!_usedMaterial || !_shareAtlas || !_shareAtlas.material)
+                ? letter.atlas._id
+                : (_usedMaterial.material !== _shareAtlas.material ? letter.atlas._tmpId : letter.atlas._id);
+        }
+
+        verts[texIdOffset] = id;
+        texIdOffset += floatsPerVert;
+        verts[texIdOffset] = id;
+        texIdOffset += floatsPerVert;
+        verts[texIdOffset] = id;
+        texIdOffset += floatsPerVert;
+        verts[texIdOffset] = id;
+    }
 }
+
+LetterFontAssembler.prototype.floatsPerVert = 6;
+LetterFontAssembler.prototype.texIdOffset = 5;
+LetterFontAssembler.prototype.isMulti = true;

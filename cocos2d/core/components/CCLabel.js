@@ -810,7 +810,21 @@ let Label = cc.Class({
         }
 
         if (!this._frame) return;
-        material && material.setProperty('texture', this._frame._texture);
+
+        if (this.cacheMode === CacheMode.CHAR && cc.Label._shareAtlas && cc.Label._shareAtlas.material) {
+            if (!material || material.material !== cc.Label._shareAtlas.material) {
+                this.setMaterial(0, cc.Label._shareAtlas.material);
+                return;
+            }
+            this._texIdDirty = true;
+        } else if (material) {
+            const isMultiMaterial = material.material && material.material.isMultiSupport && material.material.isMultiSupport();
+            if (isMultiMaterial) {
+                this._texIdDirty = true;
+            } else {
+                material.setProperty('texture', this._frame._texture);
+            }
+        }
 
         BlendFunc.prototype._updateMaterial.call(this);
     },

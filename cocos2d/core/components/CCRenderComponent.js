@@ -108,12 +108,15 @@ let RenderComponent = cc.Class({
 
     ctor () {
         this._vertsDirty = true;
+        this._texIdDirty = true;
+        this._texId = 0;
         this._assembler = null;
     },
 
     _resetAssembler () {
         Assembler.init(this);
         this._updateColor();
+        this._texId = 0;
         this.setVertsDirty();
     },
 
@@ -230,9 +233,41 @@ let RenderComponent = cc.Class({
             material = MaterialVariant.create(material, this);
             this._materials[index] = material;
         }
+        this._texIdDirty = true;
         this._updateMaterial();
         this.markForRender(true);
         return material;
+    },
+
+    _updateMultiTexId (material, texture) {
+        if (!material || !texture || !material.material || !material.material.getMultiHandler) {
+            return;
+        }
+        const multi = material.material.getMultiHandler();
+        if (!multi) return;
+
+        const nSpTexture = texture.getImpl();
+        const same = this._texId === 0
+            ? material.getProperty('texture') !== nSpTexture
+            : multi.getTexture(this._texId) !== nSpTexture;
+
+        if (same) {
+            const isChanged = Object.prototype.hasOwnProperty.call(material._effect._passes['0']._properties, 'texture');
+            const texId = isChanged ? -1 : multi.getIndex(nSpTexture);
+
+            if (texId !== -1) {
+                this._texId = texId;
+                this._texIdDirty = true;
+            } else {
+                material.setProperty('texture', texture);
+                if (this._texId !== 0) {
+                    this._texId = 0;
+                    this._texIdDirty = true;
+                }
+            }
+        } else {
+            this._texIdDirty = false;
+        }
     },
 
     _getDefaultMaterial () {

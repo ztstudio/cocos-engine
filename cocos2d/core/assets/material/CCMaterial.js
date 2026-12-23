@@ -401,6 +401,41 @@ let Material = cc.Class({
             }
         }
 
+        this.updateMultiSupport();
+        if (this._multiHandler) this._multiHandler.syncTextures();
+    },
+
+    updateMultiSupport () {
+        if (!this._effect || !this._effect.technique) {
+            this.setMultiSupport(false);
+            return;
+        }
+        const passes = this._effect.technique.passes;
+        if (passes.length > 0 && passes[0].getDefine('USE_MULTI_TEXTURE')) {
+            this.setMultiSupport(true);
+        } else {
+            this.setMultiSupport(false);
+        }
+    },
+
+    isMultiSupport () {
+        return !!this._multiHandler;
+    },
+
+    setMultiSupport (bool) {
+        if (bool) {
+            if (this._multiHandler) {
+                this._multiHandler.syncTextures();
+            } else if (cc.sp && cc.sp.MultiHandler) {
+                this._multiHandler = new cc.sp.MultiHandler(this);
+            }
+        } else if (!bool) {
+            this._multiHandler = null;
+        }
+    },
+
+    getMultiHandler () {
+        return this._multiHandler;
     },
 });
 
