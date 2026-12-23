@@ -34,6 +34,32 @@ const Material = require('../assets/material/CCMaterial');
 let _temp_color = new Color();
 
 /**
+ * !#en enable type
+ * !#zh 启用类型
+ * @enum RenderComponent.EnableType
+ */
+var EnableType = cc.Enum({
+    /**
+     * !#en Global.
+     * !#zh 使用全局值
+     * @property {Number} GLOBAL
+     */
+    GLOBAL: 0,
+    /**
+     * !#en Enable.
+     * !#zh 开启
+     * @property {Number} ENABLE
+     */
+    ENABLE: 1,
+    /**
+     * !#en Disable.
+     * !#zh 关闭
+     * @property {Number} DISABLE
+     */
+    DISABLE: 2,
+});
+
+/**
  * !#en
  * Base class for components which supports rendering features.
  * !#zh
@@ -49,6 +75,10 @@ let RenderComponent = cc.Class({
     editor: CC_EDITOR && {
         executeInEditMode: true,
         disallowMultiple: true
+    },
+
+    statics: {
+        EnableType: EnableType,
     },
 
     properties: {

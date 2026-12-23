@@ -578,6 +578,22 @@ let Label = cc.Class({
             },
             tooltip: CC_DEV && 'i18n:COMPONENT.label.underline_height',
         },
+
+        /**
+         * !#en High-DPI rasterization switch for this label.
+         * GLOBAL follows `cc.sp.enableLabelRetina`.
+         * !#zh 当前 Label 的高清文本开关。GLOBAL 跟随 `cc.sp.enableLabelRetina`。
+         * @property {RenderComponent.EnableType} enableRetina
+         */
+        enableRetina: {
+            type: RenderComponent.EnableType,
+            default: RenderComponent.EnableType.GLOBAL,
+            notify (oldValue) {
+                if (this.enableRetina === oldValue) return;
+                this.setVertsDirty();
+            },
+            animatable: false
+        },
     },
 
     statics: {

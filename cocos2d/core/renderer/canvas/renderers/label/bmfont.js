@@ -68,6 +68,12 @@ export default class CanvasBmfontAssembler extends BmfontAssembler {
             verts[dataOffset+1].v = b;
         }
 
+        const retinaScale = this.getTTFTextureSizeScale();
+        x /= retinaScale;
+        y /= retinaScale;
+        rectWidth /= retinaScale;
+        rectHeight /= retinaScale;
+
         verts[dataOffset].x = x;
         verts[dataOffset].y = y - rectHeight * scale;
         verts[dataOffset+1].x = x + rectWidth * scale;

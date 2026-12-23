@@ -141,7 +141,8 @@ export default class NativeTTF {
     setFontSize(fontSize, fontSizeRetina)
     {
         let oldfontsize = this._getFieldValue(this._cfg, this._cfgFields, "fontSize");
-        if(oldfontsize != fontSize) {
+        let oldRetina = this._getFieldValue(this._cfg, this._cfgFields, "fontSizeRetina");
+        if(oldfontsize != fontSize || oldRetina != fontSizeRetina) {
             this._setFieldValue(this._cfg, this._cfgFields, "fontSize", fontSize);
             this._setFieldValue(this._cfg, this._cfgFields, "fontSizeRetina", fontSizeRetina);
             this._updateCfgFlag_Font();
@@ -312,10 +313,15 @@ export default class NativeTTF {
         let layout = this._layout;
         let c = comp.node.color;
         let node = comp.node;
-        let retinaSize = comp.fontSize;
+        // Native LabelLayout rasterizes glyphs at max(fontSize, fontSizeRetina)
+        // and then scales them back to fontSize. Honor the same high-DPI scale
+        // used by the canvas TTF path when it is enabled for this label.
+        let retinaEnabled = cc.sp && ((cc.sp.enableLabelRetina && comp.enableRetina === 0) || comp.enableRetina === 1);
+        let retinaScale = (retinaEnabled && cc.sp.labelRetinaScale > 0) ? cc.sp.labelRetinaScale : 1;
+        let retinaSize = retinaScale !== 1 ? (comp.fontSize * retinaScale) : (comp.fontSize / 72 * comp.fontSize);
 
         this.setString(comp.string);
-        this.setFontSize(comp.fontSize, retinaSize / 72 * comp.fontSize);
+        this.setFontSize(comp.fontSize, retinaSize);
         this.setLineHeight(comp.lineHeight);
         this.setEnableWrap(comp.enableWrapText);
         this.setItalic(comp.enableItalic);
