@@ -180,6 +180,7 @@ let Label = cc.Class({
         this._frame = null;
         this._ttfTexture = null;
         this._letterTexture = null;
+        this._materialBeforeChar = null;
 
         if (cc.game.renderType === cc.game.RENDER_TYPE_CANVAS) {
             this._updateMaterial = this._updateMaterialCanvas;
@@ -578,6 +579,22 @@ let Label = cc.Class({
             },
             tooltip: CC_DEV && 'i18n:COMPONENT.label.underline_height',
         },
+
+        /**
+         * !#en High-DPI rasterization switch for this label.
+         * GLOBAL follows `cc.sp.enableLabelRetina`.
+         * !#zh 当前 Label 的高清文本开关。GLOBAL 跟随 `cc.sp.enableLabelRetina`。
+         * @property {RenderComponent.EnableType} enableRetina
+         */
+        enableRetina: {
+            type: RenderComponent.EnableType,
+            default: RenderComponent.EnableType.GLOBAL,
+            notify (oldValue) {
+                if (this.enableRetina === oldValue) return;
+                this.setVertsDirty();
+            },
+            animatable: false
+        },
     },
 
     statics: {
@@ -785,6 +802,19 @@ let Label = cc.Class({
         this._frame._texture._nativeUrl = this.uuid + '_texture';
     },
 
+    _rememberMaterialBeforeChar () {
+        if (this._materialBeforeChar) return;
+
+        const current = this._materials[0];
+        if (!current) return;
+
+        const src = current.material || current;
+        const shareMaterial = cc.Label._shareAtlas && cc.Label._shareAtlas.material;
+        if (shareMaterial && src === shareMaterial) return;
+
+        this._materialBeforeChar = src;
+    },
+
     _updateMaterialWebgl () {
 
         let material = this.getMaterial(0);
@@ -794,7 +824,33 @@ let Label = cc.Class({
         }
 
         if (!this._frame) return;
-        material && material.setProperty('texture', this._frame._texture);
+
+        const shareMaterial = cc.Label._shareAtlas && cc.Label._shareAtlas.material;
+        if (this.cacheMode === CacheMode.CHAR && shareMaterial) {
+            if (!material || material.material !== shareMaterial) {
+                this._rememberMaterialBeforeChar();
+                this.setMaterial(0, shareMaterial);
+                return;
+            }
+            this._texIdDirty = true;
+        } else if (material) {
+            const isShareMaterial = !!shareMaterial && material.material === shareMaterial;
+            if (isShareMaterial) {
+                // Left CHAR: the shared multi-texture material needs a_texId, which
+                // non-CHAR vertices do not have. Restore the previous material.
+                const restore = this._materialBeforeChar || this._getDefaultMaterial();
+                this._materialBeforeChar = null;
+                if (restore) {
+                    material = this.setMaterial(0, restore);
+                }
+            }
+            const isMultiMaterial = material && material.material && material.material.isMultiSupport && material.material.isMultiSupport();
+            if (isMultiMaterial) {
+                this._texIdDirty = true;
+            } else if (material) {
+                material.setProperty('texture', this._frame._texture);
+            }
+        }
 
         BlendFunc.prototype._updateMaterial.call(this);
     },

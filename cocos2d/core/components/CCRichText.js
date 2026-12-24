@@ -349,6 +349,33 @@ let RichText = cc.Class({
                     this.handleTouchEvent ? this._addEventListeners() : this._removeEventListeners();
                 }
             }
+        },
+
+        /**
+         * !#en High-DPI rasterization switch for labels created by this RichText.
+         * GLOBAL follows `cc.sp.enableLabelRetina`.
+         * !#zh 当前 RichText 的高清文本开关。GLOBAL 跟随 `cc.sp.enableLabelRetina`。
+         * @property {RenderComponent.EnableType} enableRetina
+         */
+        enableRetina: {
+            type: cc.RenderComponent.EnableType,
+            default: cc.RenderComponent.EnableType.GLOBAL,
+            notify: function (oldValue) {
+                if (this.enableRetina === oldValue) return;
+                for (let i = 0; i < this._labelSegments.length; i++) {
+                    const labelComponent = this._labelSegments[i].getComponent(cc.Label);
+                    if (labelComponent) {
+                        labelComponent.enableRetina = this.enableRetina;
+                    }
+                }
+                for (let i = 0; i < this._labelSegmentsCache.length; i++) {
+                    const labelComponent = this._labelSegmentsCache[i].getComponent(cc.Label);
+                    if (labelComponent) {
+                        labelComponent.enableRetina = this.enableRetina;
+                    }
+                }
+            },
+            animatable: false
         }
     },
 
@@ -981,6 +1008,7 @@ let RichText = cc.Class({
         }
 
         labelComponent.cacheMode = this.cacheMode;
+        labelComponent.enableRetina = this.enableRetina;
 
         let isAsset = this.font instanceof cc.Font;
         if (isAsset && !this._isSystemFontUsed) {

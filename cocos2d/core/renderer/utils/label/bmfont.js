@@ -75,6 +75,8 @@ let _isWrapText = false;
 let _labelWidth = 0;
 let _labelHeight = 0;
 let _maxLineWidth = 0;
+let _isRetina = false;
+let _retinaScale = 1;
 
 export default class BmfontAssembler extends Assembler2D {
     updateRenderData (comp) {
@@ -89,6 +91,12 @@ export default class BmfontAssembler extends Assembler2D {
         this._updateLabelInfo(comp);
         this._updateContent();
         this.updateWorldVerts(comp);
+
+        if (_isRetina) {
+            _contentSize.width /= _retinaScale;
+            _contentSize.height /= _retinaScale;
+            _fontSize /= _retinaScale;
+        }
         
         _comp._actualFontSize = _fontSize;
         _comp.node.setContentSize(_contentSize);
@@ -117,8 +125,14 @@ export default class BmfontAssembler extends Assembler2D {
         shareLabelInfo.margin = 0;
     }
 
+    getTTFTextureSizeScale () {
+        return _isRetina ? _retinaScale : 1;
+    }
+
     _updateProperties (comp) {
         _string = comp.string.toString();
+        _isRetina = !(comp.font instanceof cc.BitmapFont) && (cc.sp.enableLabelRetina && comp.enableRetina === 0) || comp.enableRetina === 1;
+        _retinaScale = cc.sp.labelRetinaScale;
         _fontSize = comp.fontSize;
         _originFontSize = _fntConfig ? _fntConfig.fontSize : comp.fontSize;
         _hAlign = comp.horizontalAlign;
@@ -129,6 +143,16 @@ export default class BmfontAssembler extends Assembler2D {
         
         _contentSize.width = comp.node.width;
         _contentSize.height = comp.node.height;
+
+        if (_isRetina) {
+            _fontSize *= _retinaScale;
+            if (!_fntConfig) _originFontSize *= _retinaScale;
+            _contentSize.width *= _retinaScale;
+            _contentSize.height *= _retinaScale;
+            _lineHeight *= _retinaScale;
+            _spacingX *= _retinaScale;
+            shareLabelInfo.margin *= _retinaScale;
+        }
 
         // should wrap text
         if (_overflow === Overflow.NONE) {
@@ -297,6 +321,8 @@ export default class BmfontAssembler extends Assembler2D {
 
             index += tokenLen;
         } //end of for loop
+
+        this._finishMultilineTextWrap();
 
         _linesWidth.push(letterRight);
 
@@ -597,7 +623,7 @@ export default class BmfontAssembler extends Assembler2D {
             if (_tmpRect.height > 0 && _tmpRect.width > 0) {
                 let isRotated = this._determineRect(_tmpRect);
                 let letterPositionX = letterInfo.x + _linesOffsetX[letterInfo.line];
-                this.appendQuad(_comp, texture, _tmpRect, isRotated, letterPositionX - appx, py - appy, _bmfontScale);
+                this.appendQuad(_comp, texture, _tmpRect, isRotated, letterPositionX - appx, py - appy, _bmfontScale, letterDef);
             }
         }
         this._quadsUpdated(_comp);
@@ -688,6 +714,7 @@ export default class BmfontAssembler extends Assembler2D {
 
     appendQuad (comp, texture, rect, rotated, x, y, scale) {}
     _quadsUpdated (comp) {}
+    _finishMultilineTextWrap () {}
 
     _reserveQuads () {}
 }

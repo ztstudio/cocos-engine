@@ -133,6 +133,16 @@ export default class Assembler2D extends Assembler {
         }
     }
 
+    updateTexId (comp) {
+        const texId = comp._texId;
+        let texIdOffset = this.texIdOffset;
+        let floatsPerVert = this.floatsPerVert;
+        let verts = this._renderData.vDatas[0];
+        for (let i = 0, l = verts.length; i < l; i++) {
+            verts[floatsPerVert * i + texIdOffset] = texId;
+        }
+    }
+
     packToDynamicAtlas (comp, frame) {
         if (CC_TEST) return;
         
@@ -161,6 +171,8 @@ cc.js.addon(Assembler2D.prototype, {
 
     uvOffset: 2,
     colorOffset: 4,
+    texIdOffset: 5,
+    isMulti: false,
 });
 
 cc.Assembler2D = Assembler2D;

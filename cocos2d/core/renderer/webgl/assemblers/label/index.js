@@ -82,14 +82,14 @@ Assembler.register(cc.Label, {
         if (label.font instanceof cc.BitmapFont) {
             ctor = is3DNode ? Bmfont3D : Bmfont;
         } else if (label.cacheMode === Label.CacheMode.CHAR) {
-
-            if(CC_JSB && !is3DNode && !!jsb.LabelRenderer && label.font instanceof cc.TTFFont && label._useNativeTTF()){
-                ctor = NativeTTF;
-            } else if (cc.sys.platform === cc.sys.WECHAT_GAME_SUB) {
+            // NativeTTF bypasses the shared CHAR atlas, so CHAR always uses
+            // the letter assembler. That keeps browser and native CHAR on the
+            // same atlas/batching path.
+            if (cc.sys.platform === cc.sys.WECHAT_GAME_SUB) {
                 cc.warn('sorry, subdomain does not support CHAR mode currently!');
             } else {
                 ctor = is3DNode ? Letter3D : Letter;
-            }  
+            }
         }
 
         return ctor;
