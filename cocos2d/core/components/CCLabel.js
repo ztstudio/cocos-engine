@@ -180,6 +180,7 @@ let Label = cc.Class({
         this._frame = null;
         this._ttfTexture = null;
         this._letterTexture = null;
+        this._materialBeforeChar = null;
 
         if (cc.game.renderType === cc.game.RENDER_TYPE_CANVAS) {
             this._updateMaterial = this._updateMaterialCanvas;
@@ -801,6 +802,19 @@ let Label = cc.Class({
         this._frame._texture._nativeUrl = this.uuid + '_texture';
     },
 
+    _rememberMaterialBeforeChar () {
+        if (this._materialBeforeChar) return;
+
+        const current = this._materials[0];
+        if (!current) return;
+
+        const src = current.material || current;
+        const shareMaterial = cc.Label._shareAtlas && cc.Label._shareAtlas.material;
+        if (shareMaterial && src === shareMaterial) return;
+
+        this._materialBeforeChar = src;
+    },
+
     _updateMaterialWebgl () {
 
         let material = this.getMaterial(0);
@@ -814,8 +828,7 @@ let Label = cc.Class({
         const shareMaterial = cc.Label._shareAtlas && cc.Label._shareAtlas.material;
         if (this.cacheMode === CacheMode.CHAR && shareMaterial) {
             if (!material || material.material !== shareMaterial) {
-                // Remember the material used before CHAR so it can be restored later.
-                this._materialBeforeChar = material || null;
+                this._rememberMaterialBeforeChar();
                 this.setMaterial(0, shareMaterial);
                 return;
             }
@@ -827,7 +840,9 @@ let Label = cc.Class({
                 // non-CHAR vertices do not have. Restore the previous material.
                 const restore = this._materialBeforeChar || this._getDefaultMaterial();
                 this._materialBeforeChar = null;
-                material = this.setMaterial(0, restore);
+                if (restore) {
+                    material = this.setMaterial(0, restore);
+                }
             }
             const isMultiMaterial = material && material.material && material.material.isMultiSupport && material.material.isMultiSupport();
             if (isMultiMaterial) {

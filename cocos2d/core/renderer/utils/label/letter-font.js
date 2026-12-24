@@ -383,6 +383,7 @@ class LetterAtlases {
         }
 
         if (!_usedMaterial) {
+            comp._rememberMaterialBeforeChar && comp._rememberMaterialBeforeChar();
             comp.setMaterial(0, this.material);
             _usedMaterial = comp._materials[0];
         }
@@ -390,6 +391,7 @@ class LetterAtlases {
         if (_needCheckMaterial) {
             _needCheckMaterial = false;
             if (!_usedMaterial || _usedMaterial.material !== this.material) {
+                comp._rememberMaterialBeforeChar && comp._rememberMaterialBeforeChar();
                 comp.setMaterial(0, this.material);
                 _usedMaterial = comp._materials[0];
             }
@@ -405,6 +407,7 @@ class LetterAtlases {
                 }
             }
 
+            comp._rememberMaterialBeforeChar && comp._rememberMaterialBeforeChar();
             comp.setMaterial(0, this.material);
             _usedMaterial = this.fakeMaterial;
         }
