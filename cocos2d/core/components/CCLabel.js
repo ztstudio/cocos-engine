@@ -811,17 +811,28 @@ let Label = cc.Class({
 
         if (!this._frame) return;
 
-        if (this.cacheMode === CacheMode.CHAR && cc.Label._shareAtlas && cc.Label._shareAtlas.material) {
-            if (!material || material.material !== cc.Label._shareAtlas.material) {
-                this.setMaterial(0, cc.Label._shareAtlas.material);
+        const shareMaterial = cc.Label._shareAtlas && cc.Label._shareAtlas.material;
+        if (this.cacheMode === CacheMode.CHAR && shareMaterial) {
+            if (!material || material.material !== shareMaterial) {
+                // Remember the material used before CHAR so it can be restored later.
+                this._materialBeforeChar = material || null;
+                this.setMaterial(0, shareMaterial);
                 return;
             }
             this._texIdDirty = true;
         } else if (material) {
-            const isMultiMaterial = material.material && material.material.isMultiSupport && material.material.isMultiSupport();
+            const isShareMaterial = !!shareMaterial && material.material === shareMaterial;
+            if (isShareMaterial) {
+                // Left CHAR: the shared multi-texture material needs a_texId, which
+                // non-CHAR vertices do not have. Restore the previous material.
+                const restore = this._materialBeforeChar || this._getDefaultMaterial();
+                this._materialBeforeChar = null;
+                material = this.setMaterial(0, restore);
+            }
+            const isMultiMaterial = material && material.material && material.material.isMultiSupport && material.material.isMultiSupport();
             if (isMultiMaterial) {
                 this._texIdDirty = true;
-            } else {
+            } else if (material) {
                 material.setProperty('texture', this._frame._texture);
             }
         }
