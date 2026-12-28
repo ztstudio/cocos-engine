@@ -25,7 +25,6 @@
 
 import TTFAssembler from '../../../../utils/label/ttf';
 
-const LabelShadow = require('../../../../../components/CCLabelShadow');
 const WHITE = cc.color(255, 255, 255, 255);
 
 export default class WebglTTFAssembler extends TTFAssembler {
@@ -51,43 +50,9 @@ export default class WebglTTFAssembler extends TTFAssembler {
 
     updateVerts (comp) {
         const scale = this.getTTFTextureSizeScale();
-        let node = comp.node,
-            canvasWidth = comp._ttfTexture.width / scale,
-            canvasHeight = comp._ttfTexture.height / scale,
-            appx = node.anchorX * node.width,
-            appy = node.anchorY * node.height;
-
-        let shadow = LabelShadow && comp.getComponent(LabelShadow);
-        if (shadow && shadow._enabled) {
-            // adapt size changed caused by shadow
-            let offsetX = (canvasWidth - node.width) / 2;
-            let offsetY = (canvasHeight - node.height) / 2;
-
-            let shadowOffset = shadow.offset;
-            if (-shadowOffset.x > offsetX) {
-                // expand to left
-                appx += (canvasWidth - node.width);
-            }
-            else if (offsetX > shadowOffset.x) {
-                // expand to left and right
-                appx += (offsetX - shadowOffset.x);
-            }
-            else {
-                // expand to right, no need to change render position
-            }
-
-            if (-shadowOffset.y > offsetY) {
-                // expand to top
-                appy += (canvasHeight - node.height);
-            }
-            else if (offsetY > shadowOffset.y) {
-                // expand to top and bottom
-                appy += (offsetY - shadowOffset.y);
-            }
-            else {
-                // expand to bottom, no need to change render position
-            }
-        }
+        const canvasWidth = comp._ttfTexture.width / scale;
+        const canvasHeight = comp._ttfTexture.height / scale;
+        const { x: appx, y: appy } = this._getCanvasAnchor(comp, canvasWidth, canvasHeight);
 
         let local = this._local;
         local[0] = -appx;

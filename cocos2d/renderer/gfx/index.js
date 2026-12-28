@@ -9,6 +9,11 @@ let gfx = null;
 
 if (CC_JSB && CC_NATIVERENDERER) {
     gfx = window.gfx;
+    // Do not import ./enums here: the JSB engine bundle maps that module to void 0.
+    // Native gfx also lacks ATTR_TEX_ID; set it without pulling the web enum table.
+    if (gfx && gfx.ATTR_TEX_ID == null) {
+        gfx.ATTR_TEX_ID = 'a_texId';
+    }
 } else {
     let VertexFormat = require('./vertex-format');
     let IndexBuffer = require('./index-buffer');

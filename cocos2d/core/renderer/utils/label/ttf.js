@@ -86,6 +86,11 @@ const Alignment = [
     'right' // macro.TextAlignment.RIGHT
 ];
 
+// Canvas sizes are integers: browsers truncate the assigned value, the native canvas rounds it up.
+function toCanvasPixels (value) {
+    return CC_NATIVERENDERER ? Math.ceil(value) : Math.floor(value);
+}
+
 export default class TTFAssembler extends Assembler2D {
     _getAssemblerData () {
         _sharedLabelData = Label._canvasPool.get();
@@ -104,7 +109,7 @@ export default class TTFAssembler extends Assembler2D {
         
         if (!comp._vertsDirty) return;
 
-        this._updateProperties(comp);
+        this._updateProperties(comp, comp._assemblerData);
         this._calculateLabelFont();
         this._updateLabelDimensions();
         this._updateTexture(comp);
@@ -126,6 +131,108 @@ export default class TTFAssembler extends Assembler2D {
         _context = null;
         _canvas = null;
         _texture = null;
+    }
+
+    /**
+     * Lay the label out without drawing it. The CHAR assembler places its glyphs with this result,
+     * so both cache modes share line breaking, shrinking, alignment and node size.
+     * All values except `nodeWidth`, `nodeHeight` and `actualFontSize` are in canvas pixels.
+     */
+    computeLayout (comp, canvasData) {
+        this._updateProperties(comp, canvasData);
+        this._calculateLabelFont();
+        this._clampCanvasSize();
+
+        const scale = this.getTTFTextureSizeScale();
+        const start = this._calculateFillTextStartPosition();
+        const layout = {
+            scale,
+            lines: _splitedStrings,
+            fontDesc: _fontDesc,
+            fontSize: _fontSize,
+            italic: _enableItalic,
+            color: _color,
+            hAlign: _hAlign,
+            startX: start.x,
+            startY: start.y,
+            lineHeight: this._getLineHeight(),
+            canvasWidth: toCanvasPixels(_canvasSize.width),
+            canvasHeight: toCanvasPixels(_canvasSize.height),
+            nodeWidth: _nodeContentSize.width / scale,
+            nodeHeight: _nodeContentSize.height / scale,
+            actualFontSize: _fontSize / scale,
+            outline: null,
+            shadow: null,
+            underline: null,
+        };
+        if (_outlineComp) {
+            layout.outline = {
+                color: _outlineComp.color,
+                width: _outlineComp.width * scale,
+            };
+        }
+        if (_shadowComp) {
+            layout.shadow = {
+                color: _shadowComp.color,
+                blur: _shadowComp.blur * scale,
+                x: _shadowComp.offset.x * scale,
+                y: -_shadowComp.offset.y * scale,
+            };
+        }
+        if (_enableUnderline) {
+            layout.underline = {
+                offset: _drawFontSize / 8,
+                thickness: _underlineThickness,
+            };
+        }
+
+        _context = null;
+        _canvas = null;
+        _texture = null;
+        return layout;
+    }
+
+    /**
+     * Distance from the canvas's bottom left corner to the node's anchor, in node units.
+     */
+    _getCanvasAnchor (comp, canvasWidth, canvasHeight) {
+        let node = comp.node,
+            appx = node.anchorX * node.width,
+            appy = node.anchorY * node.height;
+
+        let shadow = LabelShadow && comp.getComponent(LabelShadow);
+        if (shadow && shadow._enabled) {
+            // adapt size changed caused by shadow
+            let offsetX = (canvasWidth - node.width) / 2;
+            let offsetY = (canvasHeight - node.height) / 2;
+
+            let shadowOffset = shadow.offset;
+            if (-shadowOffset.x > offsetX) {
+                // expand to left
+                appx += (canvasWidth - node.width);
+            }
+            else if (offsetX > shadowOffset.x) {
+                // expand to left and right
+                appx += (offsetX - shadowOffset.x);
+            }
+            else {
+                // expand to right, no need to change render position
+            }
+
+            if (-shadowOffset.y > offsetY) {
+                // expand to top
+                appy += (canvasHeight - node.height);
+            }
+            else if (offsetY > shadowOffset.y) {
+                // expand to top and bottom
+                appy += (offsetY - shadowOffset.y);
+            }
+            else {
+                // expand to bottom, no need to change render position
+            }
+        }
+
+        return cc.v2(appx, appy);
     }
 
     getTTFTextureSizeScale () {
@@ -174,8 +281,7 @@ export default class TTFAssembler extends Assembler2D {
         _canvasPadding.height = top + bottom;
     }
 
-    _updateProperties (comp) {
-        let assemblerData = comp._assemblerData;
+    _updateProperties (comp, assemblerData) {
         _context = assemblerData.context;
         _canvas = assemblerData.canvas;
         _texture = comp._frame._original ? comp._frame._original._texture : comp._frame._texture;
@@ -381,13 +487,17 @@ export default class TTFAssembler extends Assembler2D {
         this.packToDynamicAtlas(comp, frame);
     }
 
-    _updateLabelDimensions () {
+    _clampCanvasSize () {
         let maxTextureSize = cc.renderer.device.caps ? cc.renderer.device.caps.maxTextureSize : MAX_SIZE;
         if (_canvasSize.width > maxTextureSize || _canvasSize.height > maxTextureSize) {
             cc.warn("The maximum texture size supported by the device is " + maxTextureSize);
         }
         _canvasSize.width = Math.min(_canvasSize.width, maxTextureSize);
         _canvasSize.height = Math.min(_canvasSize.height, maxTextureSize);
+    }
+
+    _updateLabelDimensions () {
+        this._clampCanvasSize();
 
         let recreate = false;
         if (_canvas.width !== _canvasSize.width) {

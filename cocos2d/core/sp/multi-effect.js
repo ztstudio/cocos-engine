@@ -85,7 +85,10 @@ function createMulti2dEffectAsset () {
 
     const programName = 'sp-multi-2d-universal';
     const lib = cc.renderer._forward._programLib;
-    if (!lib.hasProgram(programName)) {
+    // Native ProgramLib has define/getTemplate (jsb-adapter) but not hasProgram.
+    const exists = (typeof lib.hasProgram === 'function' && lib.hasProgram(programName))
+        || (typeof lib.getTemplate === 'function' && lib.getTemplate(programName));
+    if (!exists) {
         lib.define({
             name: programName,
             vert: VERT,
@@ -156,7 +159,13 @@ function ensureCharMultiReady () {
     if (cc.game.renderType === cc.game.RENDER_TYPE_CANVAS) {
         return false;
     }
-    const effect = createMulti2dEffectAsset();
+    let effect = null;
+    try {
+        effect = createMulti2dEffectAsset();
+    } catch (err) {
+        cc.warn('CHAR multi-texture effect is unavailable:', err);
+        return false;
+    }
     if (!effect) {
         return false;
     }
